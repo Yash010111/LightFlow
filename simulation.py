@@ -211,21 +211,33 @@ class Vehicle(pygame.sprite.Sprite):
                 self.y -= self.speed
 
 def calculate_green_time(waiting_vehicles):
-    """Calculate green time based on the number of waiting vehicles (improved algorithm)."""
-    # Minimum 2 seconds to ensure vehicles can pass through
-    # Scales up with traffic density
+    """
+    Improved adaptive green timing:
+    - 0 vehicles → skip signal
+    - 1–2 vehicles → 1 second
+    - Scales gradually for heavier traffic
+    """
+
     if waiting_vehicles == 0:
-        return 0  # Minimum time - vehicles still arriving
+        return 0
+
     elif waiting_vehicles <= 2:
-        return 1  # 2 seconds for very light traffic
-    elif waiting_vehicles <= 4:
-        return 2  # 3 seconds for light traffic
-    elif waiting_vehicles <= 6:
-        return 3  # 4 seconds for moderate traffic
+        return 1
+
+    elif waiting_vehicles <= 5:
+        return 2
+
     elif waiting_vehicles <= 8:
-        return 4  # 5 seconds for heavy traffic
+        return 3
+
+    elif waiting_vehicles <= 12:
+        return 4
+
+    elif waiting_vehicles <= 16:
+        return 5
+
     else:
-        return 5  # 6 seconds for very heavy traffic (beats fixed 5-second mode)
+        return 6  # cap for heavy congestion
 
 # Initialization of signals with default values
 def initialize():
@@ -241,64 +253,91 @@ def initialize():
 
 def repeat():
     global currentGreen, currentYellow, nextGreen
+
     while True:
-        # Count waiting vehicles at the current green signal
-        waiting_vehicles = sum(len(vehicles[directionNumbers[currentGreen ]][lane]) for lane in range(3))
+
+        # Count only vehicles waiting BEFORE stop line
+        direction = directionNumbers[currentGreen]
+        waiting_vehicles = 0
+
+        for lane in range(3):
+            for vehicle in vehicles[direction][lane]:
+                if vehicle.crossed == 0:
+                    waiting_vehicles += 1
 
         # Determine green time based on mode
         if current_mode == "relative":
             green_time = calculate_green_time(waiting_vehicles)
         else:
-            green_time = 5  # fixed duration
+            green_time = 5  # fixed mode constant time
+
+        # 🚦 SKIP SIGNAL IF NO VEHICLES (Relative mode only)
+        if current_mode == "relative" and green_time == 0:
+            currentGreen = nextGreen
+            nextGreen = (currentGreen + 1) % noOfSignals
+            continue
+
         signals[currentGreen].green = green_time
 
-        # reset crossed count for this direction before green phase begins
-        vehicles[directionNumbers[currentGreen]]['crossed'] = 0
+        # Reset crossed count before phase begins
+        vehicles[direction]['crossed'] = 0
 
-        while signals[currentGreen].green > 0:  # while the timer of current green signal is not zero
+        # -------- GREEN PHASE --------
+        while signals[currentGreen].green > 0:
             updateValues()
             time.sleep(1)
 
-        currentYellow = 1  # set yellow signal on
-        # log green time and number of vehicles crossed during this green phase
-        crossed_count = vehicles[directionNumbers[currentGreen]]['crossed']
-        
-        # Collect direction-wise vehicles data
+        # -------- YELLOW PHASE --------
+        currentYellow = 1
+
+        crossed_count = vehicles[direction]['crossed']
+
+        # Collect per-direction data
         direction_data = {}
-        for direction in ['right', 'down', 'left', 'up']:
-            if direction == directionNumbers[currentGreen]:
-                direction_data[direction] = crossed_count  # This direction just had green
+        for d in ['right', 'down', 'left', 'up']:
+            if d == direction:
+                direction_data[d] = crossed_count
             else:
-                direction_data[direction] = sum(len(vehicles[direction][lane]) for lane in range(3))
-        
-        # compute average waiting time from recent_waits and clear the list
+                direction_data[d] = sum(
+                    1 for lane in range(3)
+                    for v in vehicles[d][lane]
+                    if v.crossed == 0
+                )
+
+        # Compute average waiting time
         with wait_lock:
             if len(recent_waits) > 0:
                 avg_wait_time = sum(recent_waits) / len(recent_waits)
             else:
                 avg_wait_time = 0
             recent_waits.clear()
-        
-        log_vehicle_data(green_time, crossed_count, direction_data, avg_wait_time=avg_wait_time, light_state="green")
-        # reset stop coordinates of lanes and vehicles 
-        for i in range(0, 3):
-            for vehicle in vehicles[directionNumbers[currentGreen]][i]:
-                vehicle.stop = defaultStop[directionNumbers[currentGreen]]
 
-        while signals[currentGreen].yellow > 0:  # while the timer of current yellow signal is not zero
+        log_vehicle_data(
+            green_time,
+            crossed_count,
+            direction_data,
+            avg_wait_time=avg_wait_time,
+            light_state="green"
+        )
+
+        # Reset stops
+        for i in range(3):
+            for vehicle in vehicles[direction][i]:
+                vehicle.stop = defaultStop[direction]
+
+        while signals[currentGreen].yellow > 0:
             updateValues()
             time.sleep(1)
 
-        currentYellow = 0  # set yellow signal off
+        currentYellow = 0
 
-        # reset all signal times of current signal to default times
+        # Reset timers
         signals[currentGreen].yellow = defaultYellow
         signals[currentGreen].red = defaultRed
 
-        currentGreen = nextGreen  # set next signal as green signal
-        nextGreen = (currentGreen + 1) % noOfSignals  # set next green signal
-        signals[nextGreen].red = signals[currentGreen].yellow + signals[currentGreen].green  # set the red time of next to next signal
-
+        # Move to next signal
+        currentGreen = nextGreen
+        nextGreen = (currentGreen + 1) % noOfSignals
 # Update values of the signal timers after every second
 def updateValues():
     for i in range(0, noOfSignals):
