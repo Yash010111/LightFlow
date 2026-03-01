@@ -48,71 +48,36 @@ def plot_comparison():
     indices_rel = list(range(len(right_rel)))
     indices_fixed = list(range(len(right_fixed)))
     
-    # ========== PLOT 1: Vehicles Passed Per Direction ==========
-    # Calculate vehicles per second for each direction
-    vps_right_rel = [right_rel[i] / max(gt_rel[i], 1) for i in range(len(right_rel))]
-    vps_down_rel = [down_rel[i] / max(gt_rel[i], 1) for i in range(len(down_rel))]
-    vps_left_rel = [left_rel[i] / max(gt_rel[i], 1) for i in range(len(left_rel))]
-    vps_up_rel = [up_rel[i] / max(gt_rel[i], 1) for i in range(len(up_rel))]
-    
-    vps_right_fixed = [right_fixed[i] / max(gt_fixed[i], 1) for i in range(len(right_fixed))]
-    vps_down_fixed = [down_fixed[i] / max(gt_fixed[i], 1) for i in range(len(down_fixed))]
-    vps_left_fixed = [left_fixed[i] / max(gt_fixed[i], 1) for i in range(len(left_fixed))]
-    vps_up_fixed = [up_fixed[i] / max(gt_fixed[i], 1) for i in range(len(up_fixed))]
-    
-    # Create smooth curves for relative mode
+    # ========== PLOT 1: Total Vehicles Passed (Relative vs Fixed) ==========
+    # Compute total vehicles per second across all directions for each cycle
+    total_vps_rel = [(right_rel[i] + down_rel[i] + left_rel[i] + up_rel[i]) / max(gt_rel[i], 1) for i in range(len(right_rel))]
+    total_vps_fixed = [(right_fixed[i] + down_fixed[i] + left_fixed[i] + up_fixed[i]) / max(gt_fixed[i], 1) for i in range(len(right_fixed))]
+
+    # Smooth total curves for relative
     if len(indices_rel) > 3:
-        spl_right = make_interp_spline(indices_rel, vps_right_rel, k=3)
-        spl_down = make_interp_spline(indices_rel, vps_down_rel, k=3)
-        spl_left = make_interp_spline(indices_rel, vps_left_rel, k=3)
-        spl_up = make_interp_spline(indices_rel, vps_up_rel, k=3)
+        spl_total_rel = make_interp_spline(indices_rel, total_vps_rel, k=3)
         indices_smooth = np.linspace(min(indices_rel), max(indices_rel), 300)
-        vps_right_rel_smooth = spl_right(indices_smooth)
-        vps_down_rel_smooth = spl_down(indices_smooth)
-        vps_left_rel_smooth = spl_left(indices_smooth)
-        vps_up_rel_smooth = spl_up(indices_smooth)
+        total_vps_rel_smooth = spl_total_rel(indices_smooth)
     else:
         indices_smooth = indices_rel
-        vps_right_rel_smooth = vps_right_rel
-        vps_down_rel_smooth = vps_down_rel
-        vps_left_rel_smooth = vps_left_rel
-        vps_up_rel_smooth = vps_up_rel
-    
-    # Create smooth curves for fixed mode
+        total_vps_rel_smooth = total_vps_rel
+
+    # Smooth total curves for fixed
     if len(indices_fixed) > 3:
-        spl_right_f = make_interp_spline(indices_fixed, vps_right_fixed, k=3)
-        spl_down_f = make_interp_spline(indices_fixed, vps_down_fixed, k=3)
-        spl_left_f = make_interp_spline(indices_fixed, vps_left_fixed, k=3)
-        spl_up_f = make_interp_spline(indices_fixed, vps_up_fixed, k=3)
+        spl_total_fixed = make_interp_spline(indices_fixed, total_vps_fixed, k=3)
         indices_smooth_f = np.linspace(min(indices_fixed), max(indices_fixed), 300)
-        vps_right_fixed_smooth = spl_right_f(indices_smooth_f)
-        vps_down_fixed_smooth = spl_down_f(indices_smooth_f)
-        vps_left_fixed_smooth = spl_left_f(indices_smooth_f)
-        vps_up_fixed_smooth = spl_up_f(indices_smooth_f)
+        total_vps_fixed_smooth = spl_total_fixed(indices_smooth_f)
     else:
         indices_smooth_f = indices_fixed
-        vps_right_fixed_smooth = vps_right_fixed
-        vps_down_fixed_smooth = vps_down_fixed
-        vps_left_fixed_smooth = vps_left_fixed
-        vps_up_fixed_smooth = vps_up_fixed
-    
-    # Plot 1: Vehicles passed per second for each direction
-    # Relative mode (solid lines)
-    axes[0].plot(indices_smooth, vps_right_rel_smooth, label="Relative - Right", color="red", linestyle='-', linewidth=1.8, alpha=0.8)
-    axes[0].plot(indices_smooth, vps_down_rel_smooth, label="Relative - Down", color="blue", linestyle='-', linewidth=1.8, alpha=0.8)
-    axes[0].plot(indices_smooth, vps_left_rel_smooth, label="Relative - Left", color="green", linestyle='-', linewidth=1.8, alpha=0.8)
-    axes[0].plot(indices_smooth, vps_up_rel_smooth, label="Relative - Up", color="orange", linestyle='-', linewidth=1.8, alpha=0.8)
-    
-    # Fixed mode (dashed lines)
-    axes[0].plot(indices_smooth_f, vps_right_fixed_smooth, color="red", linestyle='--', linewidth=1.5, alpha=0.5)
-    axes[0].plot(indices_smooth_f, vps_down_fixed_smooth, color="blue", linestyle='--', linewidth=1.5, alpha=0.5)
-    axes[0].plot(indices_smooth_f, vps_left_fixed_smooth, color="green", linestyle='--', linewidth=1.5, alpha=0.5)
-    axes[0].plot(indices_smooth_f, vps_up_fixed_smooth, color="orange", linestyle='--', linewidth=1.5, alpha=0.5)
-    
-    axes[0].set_title("Vehicles/Second Per Direction (Solid=Relative, Dashed=Fixed)", fontsize=10, fontweight='bold')
+        total_vps_fixed_smooth = total_vps_fixed
+
+    # Plot only two lines: Relative vs Fixed
+    axes[0].plot(indices_smooth, total_vps_rel_smooth, label="Relative (Adaptive)", color="tab:blue", linestyle='-', linewidth=2)
+    axes[0].plot(indices_smooth_f, total_vps_fixed_smooth, label="Fixed (5s)", color="tab:orange", linestyle='--', linewidth=1.8)
+    axes[0].set_title("Total Vehicles/Second (Relative vs Fixed)", fontsize=10, fontweight='bold')
     axes[0].set_xlabel("Signal Cycle", fontsize=9)
     axes[0].set_ylabel("Vehicles/Second", fontsize=9)
-    axes[0].legend(fontsize=7, loc='best', ncol=2)
+    axes[0].legend(fontsize=8, loc='best')
     axes[0].grid(True, alpha=0.2, linewidth=0.5)
     axes[0].tick_params(labelsize=8)
     axes[0].autoscale(enable=True, axis='both', tight=True)

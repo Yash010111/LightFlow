@@ -81,6 +81,12 @@ y = {'right': [348, 370, 398], 'down': [0, 0, 0], 'left': [548, 516, 486], 'up':
 
 vehicles = {'right': {0: [], 1: [], 2: [], 'crossed': 0}, 'down': {0: [], 1: [], 2: [], 'crossed': 0},
             'left': {0: [], 1: [], 2: [], 'crossed': 0}, 'up': {0: [], 1: [], 2: [], 'crossed': 0}}
+
+# For tracking per-vehicle waiting durations (seconds) between arrival and crossing
+import threading
+wait_lock = threading.Lock()
+recent_waits = []
+
 vehicleTypes = {0: 'car', 1: 'bus', 2: 'truck', 3: 'bike'}
 directionNumbers = {0: 'right', 1: 'down', 2: 'left', 3: 'up'}
 
@@ -119,6 +125,8 @@ class Vehicle(pygame.sprite.Sprite):
         self.crossed = 0
         vehicles[direction][lane].append(self)
         self.index = len(vehicles[direction][lane]) - 1
+        # Record arrival time for waiting time calculation
+        self.arrival_time = time.time()
         path = "images/" + direction + "/" + vehicleClass + ".png"
         self.image = pygame.image.load(path)
 
@@ -157,25 +165,49 @@ class Vehicle(pygame.sprite.Sprite):
             if self.crossed == 0 and self.x + self.image.get_rect().width > stopLines[self.direction]:
                 self.crossed = 1
                 vehicles[self.direction]['crossed'] += 1  # update global count
-            if (self.x + self.image.get_rect().width <= self.stop or self.crossed == 1 or (currentGreen == 0 and currentYellow == 0)) and (self.index == 0 or self.x + self.image.get_rect().width < (vehicles[self.direction][self.lane][self.index - 1].x - movingGap)):
+                try:
+                    wait = time.time() - self.arrival_time
+                    with wait_lock:
+                        recent_waits.append(wait)
+                except Exception:
+                    pass
+            if (self.x + self.image.get_rect().width <= self.stop or self.crossed == 1 or (currentGreen == 0)) and (self.index == 0 or self.x + self.image.get_rect().width < (vehicles[self.direction][self.lane][self.index - 1].x - movingGap)):
                 self.x += self.speed  # move the vehicle
         elif self.direction == 'down':
             if self.crossed == 0 and self.y + self.image.get_rect().height > stopLines[self.direction]:
                 self.crossed = 1
                 vehicles[self.direction]['crossed'] += 1
-            if (self.y + self.image.get_rect().height <= self.stop or self.crossed == 1 or (currentGreen == 1 and currentYellow == 0)) and (self.index == 0 or self.y + self.image.get_rect().height < (vehicles[self.direction][self.lane][self.index - 1].y - movingGap)):
+                try:
+                    wait = time.time() - self.arrival_time
+                    with wait_lock:
+                        recent_waits.append(wait)
+                except Exception:
+                    pass
+            if (self.y + self.image.get_rect().height <= self.stop or self.crossed == 1 or (currentGreen == 1)) and (self.index == 0 or self.y + self.image.get_rect().height < (vehicles[self.direction][self.lane][self.index - 1].y - movingGap)):
                 self.y += self.speed
         elif self.direction == 'left':
             if self.crossed == 0 and self.x < stopLines[self.direction]:
                 self.crossed = 1
                 vehicles[self.direction]['crossed'] += 1
-            if (self.x >= self.stop or self.crossed == 1 or (currentGreen == 2 and currentYellow == 0)) and (self.index == 0 or self.x > (vehicles[self.direction][self.lane][self.index - 1].x + vehicles[self.direction][self.lane][self.index - 1].image.get_rect().width + movingGap)):
+                try:
+                    wait = time.time() - self.arrival_time
+                    with wait_lock:
+                        recent_waits.append(wait)
+                except Exception:
+                    pass
+            if (self.x >= self.stop or self.crossed == 1 or (currentGreen == 2)) and (self.index == 0 or self.x > (vehicles[self.direction][self.lane][self.index - 1].x + vehicles[self.direction][self.lane][self.index - 1].image.get_rect().width + movingGap)):
                 self.x -= self.speed   
         elif self.direction == 'up':
             if self.crossed == 0 and self.y < stopLines[self.direction]:
                 self.crossed = 1
                 vehicles[self.direction]['crossed'] += 1
-            if (self.y >= self.stop or self.crossed == 1 or (currentGreen == 3 and currentYellow == 0)) and (self.index == 0 or self.y > (vehicles[self.direction][self.lane][self.index - 1].y + vehicles[self.direction][self.lane][self.index - 1].image.get_rect().height + movingGap)):
+                try:
+                    wait = time.time() - self.arrival_time
+                    with wait_lock:
+                        recent_waits.append(wait)
+                except Exception:
+                    pass
+            if (self.y >= self.stop or self.crossed == 1 or (currentGreen == 3)) and (self.index == 0 or self.y > (vehicles[self.direction][self.lane][self.index - 1].y + vehicles[self.direction][self.lane][self.index - 1].image.get_rect().height + movingGap)):
                 self.y -= self.speed
 
 def calculate_green_time(waiting_vehicles):
@@ -183,17 +215,17 @@ def calculate_green_time(waiting_vehicles):
     # Minimum 2 seconds to ensure vehicles can pass through
     # Scales up with traffic density
     if waiting_vehicles == 0:
-        return 2  # Minimum time - vehicles still arriving
+        return 0  # Minimum time - vehicles still arriving
     elif waiting_vehicles <= 2:
-        return 2  # 2 seconds for very light traffic
+        return 1  # 2 seconds for very light traffic
     elif waiting_vehicles <= 4:
-        return 3  # 3 seconds for light traffic
+        return 2  # 3 seconds for light traffic
     elif waiting_vehicles <= 6:
-        return 4  # 4 seconds for moderate traffic
+        return 3  # 4 seconds for moderate traffic
     elif waiting_vehicles <= 8:
-        return 5  # 5 seconds for heavy traffic
+        return 4  # 5 seconds for heavy traffic
     else:
-        return 6  # 6 seconds for very heavy traffic (beats fixed 5-second mode)
+        return 5  # 6 seconds for very heavy traffic (beats fixed 5-second mode)
 
 # Initialization of signals with default values
 def initialize():
@@ -235,12 +267,19 @@ def repeat():
         direction_data = {}
         for direction in ['right', 'down', 'left', 'up']:
             if direction == directionNumbers[currentGreen]:
-                direction_data[direction] = crossed_count  # This direction just hed green
+                direction_data[direction] = crossed_count  # This direction just had green
             else:
-                # Count waiting vehicles in other directions
                 direction_data[direction] = sum(len(vehicles[direction][lane]) for lane in range(3))
         
-        log_vehicle_data(green_time, crossed_count, direction_data, light_state="green")
+        # compute average waiting time from recent_waits and clear the list
+        with wait_lock:
+            if len(recent_waits) > 0:
+                avg_wait_time = sum(recent_waits) / len(recent_waits)
+            else:
+                avg_wait_time = 0
+            recent_waits.clear()
+        
+        log_vehicle_data(green_time, crossed_count, direction_data, avg_wait_time=avg_wait_time, light_state="green")
         # reset stop coordinates of lanes and vehicles 
         for i in range(0, 3):
             for vehicle in vehicles[directionNumbers[currentGreen]][i]:
@@ -288,82 +327,90 @@ def generateVehicles():
         time.sleep(1)  # Adjust the sleep time based on traffic conditions
 
 class Main:
-    thread1 = threading.Thread(name="initialization", target=initialize, args=())  # initialization
-    thread1.daemon = True
-    thread1.start()
+    def __init__(self):
+        # start initialization thread
+        thread1 = threading.Thread(name="initialization", target=initialize, args=())
+        thread1.daemon = True
+        thread1.start()
 
-    # Colours 
-    black = (0, 0, 0)
-    white = (255, 255, 255)
+        # Colours 
+        self.black = (0, 0, 0)
+        self.white = (255, 255, 255)
 
-    # Screensize 
-    screenWidth = 1400
-    screenHeight = 800
-    screenSize = (screenWidth, screenHeight)
+        # Screensize 
+        self.screenWidth = 1400
+        self.screenHeight = 800
+        self.screenSize = (self.screenWidth, self.screenHeight)
 
-    # Setting background image i.e. image of intersection
-    background = pygame.image.load('images/bg2.png')
+        # Setting background image i.e. image of intersection
+        self.background = pygame.image.load('images/bg2.png')
 
-    screen = pygame.display.set_mode(screenSize)
-    pygame.display.set_caption("SIMULATION")
+        self.screen = pygame.display.set_mode(self.screenSize)
+        pygame.display.set_caption("SIMULATION")
 
-    # Loading signal images and font
-    redSignal = pygame.image.load('images/signals/red.png')
-    yellowSignal = pygame.image.load('images/signals/yellow.png')
-    greenSignal = pygame.image.load('images/signals/green.png')
-    font = pygame.font.Font(None, 30)
+        # Loading signal images and font
+        self.redSignal = pygame.image.load('images/signals/red.png')
+        self.yellowSignal = pygame.image.load('images/signals/yellow.png')
+        self.greenSignal = pygame.image.load('images/signals/green.png')
+        self.font = pygame.font.Font(None, 30)
 
-    # define button rect once
-    button_rect = pygame.Rect(10, 10, 300, 30)
+        # define button rect once
+        self.button_rect = pygame.Rect(10, 10, 300, 30)
 
-    thread2 = threading.Thread(name="generateVehicles", target=generateVehicles, args=())  # Generating vehicles
-    thread2.daemon = True
-    thread2.start()
+        # start vehicle generator thread
+        thread2 = threading.Thread(name="generateVehicles", target=generateVehicles, args=())
+        thread2.daemon = True
+        thread2.start()
 
-    while True:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                sys.exit()
-            elif event.type == pygame.MOUSEBUTTONDOWN:
-                if button_rect.collidepoint(event.pos):
-                    toggle_mode()
+        # enter main loop
+        self.run()
 
-        screen.blit(background, (00, 00))  # display background in simulation
+    def run(self):
+        while True:
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    sys.exit()
+                elif event.type == pygame.MOUSEBUTTONDOWN:
+                    if self.button_rect.collidepoint(event.pos):
+                        toggle_mode()
 
-        # draw mode toggle button
-        button_color = (70, 130, 180)
-        button_rect = pygame.Rect(10, 10, 300, 30)
-        pygame.draw.rect(screen, button_color, button_rect)
-        mode_label = "Mode: RELATIVE" if current_mode == "relative" else "Mode: FIXED"
-        button_text = font.render(mode_label + "  (click to toggle)", True, white, black)
-        screen.blit(button_text, (15, 12))
+            self.screen.blit(self.background, (0, 0))  # display background in simulation
 
-        for i in range(0, noOfSignals):  # display signal and set timer according to current status: green, yellow, or red
-            if i == currentGreen:
-                if currentYellow == 1:
-                    signals[i].signalText = signals[i].yellow
-                    screen.blit(yellowSignal, signalCoods[i])
+            # draw mode toggle button
+            button_color = (70, 130, 180)
+            self.button_rect = pygame.Rect(10, 10, 300, 30)
+            pygame.draw.rect(self.screen, button_color, self.button_rect)
+            mode_label = "Mode: RELATIVE" if current_mode == "relative" else "Mode: FIXED"
+            button_text = self.font.render(mode_label + "  (click to toggle)", True, self.white, self.black)
+            self.screen.blit(button_text, (15, 12))
+
+            for i in range(0, noOfSignals):  # display signal and set timer according to current status: green, yellow, or red
+                if i == currentGreen:
+                    if currentYellow == 1:
+                        signals[i].signalText = signals[i].yellow
+                        self.screen.blit(self.yellowSignal, signalCoods[i])
+                    else:
+                        signals[i].signalText = signals[i].green
+                        self.screen.blit(self.greenSignal, signalCoods[i])
                 else:
-                    signals[i].signalText = signals[i].green
-                    screen.blit(greenSignal, signalCoods[i])
-            else:
-                if signals[i].red <= 10:
-                    signals[i].signalText = signals[i].red
-                else:
-                    signals[i].signalText = "---"
-                screen.blit(redSignal, signalCoods[i])
-        signalTexts = ["", "", "", ""]
+                    if signals[i].red <= 10:
+                        signals[i].signalText = signals[i].red
+                    else:
+                        signals[i].signalText = "---"
+                    self.screen.blit(self.redSignal, signalCoods[i])
+            signalTexts = ["", "", "", ""]
 
-        # display signal timer
-        for i in range(0, noOfSignals):  
-            signalTexts[i] = font.render(str(signals[i].signalText), True, white, black)
-            screen.blit(signalTexts[i], signalTimerCoods[i])
+            # display signal timer
+            for i in range(0, noOfSignals):
+                signalTexts[i] = self.font.render(str(signals[i].signalText), True, self.white, self.black)
+                self.screen.blit(signalTexts[i], signalTimerCoods[i])
 
-        # display the vehicles
-        for vehicle in simulation:  
-            vehicle.move()
-            vehicle.render(screen)  # Render the vehicle on the screen
+            # display the vehicles
+            for vehicle in simulation:
+                vehicle.move()
+                vehicle.render(self.screen)  # Render the vehicle on the screen
 
-        pygame.display.update()
+            pygame.display.update()
 
-Main()
+if __name__ == "__main__":
+    Main()
